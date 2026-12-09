@@ -878,7 +878,7 @@ npx tsx scripts/upstream-divergence.ts --json --no-color
 npx tsx scripts/upstream-divergence.ts --json --base origin/main
 ```
 
-### 13.2 JSON Schema (v1.0)
+### 13.2 JSON Schema (v2.0)
 
 ```json
 {
@@ -887,10 +887,13 @@ npx tsx scripts/upstream-divergence.ts --json --base origin/main
   "registered": ["CHANGELOG.md", "README.md", "index.ts", ...],
   "diverged_but_not_registered": ["__tests__/foo.test.ts", ...],
   "stale": [],
+  "moved_upstream": [{"path": "package.json", "was": "2e7438ac...", "now": "8fc3f1e..."}],
+  "baseline_commit": "f7a63f37...",
+  "upstream_baseline": "v7.0.1+#f7a63f3 (untagged f7a63f3)",
   "default_resolved_by_category": 242,
   "exit_code": 0,
   "hunk_independence_note": "Run SKILL.md §3.5 awk script during merge conflict for 4-category classification (different-function / same-function-different-section / same-function-same-section / import-region)",
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "schema_documented_in": "docs/upstream-merge-retrospective.md §13 (appendix)"
 }
 ```
@@ -904,10 +907,13 @@ npx tsx scripts/upstream-divergence.ts --json --base origin/main
 | `registered` | string[] | 在 `references/special-cases.md` 中注册的 diverged 文件 |
 | `diverged_but_not_registered` | string[] | diverged 但未注册的文件（按 §4.2a 12-category matrix 默认处理）|
 | `stale` | string[] | registry 中列出但已不再 diverged 的条目（exit 1 触发条件）|
+| `moved_upstream` | `{path, was, now}[]` | 注册文件在 upstream 的 blob 相对 `upstream-baselines.json` 已变化（exit 1 触发条件）；`now: null` = upstream 已删除该文件 |
+| `baseline_commit` | string \| null | 基线对应的 upstream commit；基线文件缺失/损坏时为 null |
+| `upstream_baseline` | string \| null | 基线的诚实标签（未打 tag 时写 `vX+#<sha> (untagged <sha>)`）|
 | `default_resolved_by_category` | number | `diverged_but_not_registered` 的数量（同上）|
-| `exit_code` | number | 0 = clean, 1 = stale entries, 2 = fatal (fetch failed) |
+| `exit_code` | number | 0 = clean, 1 = stale / moved-upstream entries, 2 = fatal (fetch failed) |
 | `hunk_independence_note` | string | 提示：hunk-independence 4 分类需要在 merge conflict 时跑 §3.5 awk 脚本（pre-merge 无法预测）|
-| `schema_version` | string | "1.0" |
+| `schema_version` | string | "2.0"（v1.0 为无 moved-upstream / 基线的旧版）|
 | `schema_documented_in` | string | 本文档位置 |
 
 ### 13.4 设计决策
@@ -918,7 +924,7 @@ npx tsx scripts/upstream-divergence.ts --json --base origin/main
 
 3. **`exit_code` 在 JSON 中也包含**——CI 管道可以解析 JSON 取 exit_code，也可以直接用 process exit code。
 
-4. **`schema_version` 为 "1.0"**——未来如需添加字段（如 `fork_only_ratio`），递增到 "1.1"。
+4. **`schema_version` 为 "2.0"**——v2 增加 `moved_upstream` / `baseline_commit` / `upstream_baseline`：注册文件在 upstream 侧改动是合并冲突面，必须与 stale 一样阻塞；未注册分歧仍走 §4.2 默认矩阵（advisory），不因门禁而强制登记。基线文件 `skills/upstream-merge/references/upstream-baselines.json` 在每次 upstream sync 的 §5.7 review 里重 pin。
 
 ### 13.5 CI 集成示例
 

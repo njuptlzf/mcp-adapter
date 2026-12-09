@@ -64,7 +64,11 @@ separately:
    working branch.
 6. **Short-circuit** — if `<working-branch> == main` and the §5.5 PR has
    already merged to main, skip step 5. The flow continues to step 7.
-7. **Optional release** — once `main` is synced, invoke the `release` skill
+7. **Post-merge wiring review (mandatory, every upstream sync)** — the merge
+   lands code; it does not answer what the code means for this fork. Run §5.7
+   before any version bump, on the merge branch. A red gate is an upstream-ahead
+   signal that triggers this review, not a reason to register phantom divergences.
+8. **Optional release** — once `main` is synced, invoke the `release` skill
    (§5.6) to decide whether to publish a fork release. Not every merge ships
    one; the release skill owns version bump, CHANGELOG/README, tagging and publish.
 
@@ -125,7 +129,7 @@ If on `main` already, the flow ends at Step 1.
 
 ## 3. Read the special-cases registry and run the divergence check
 
-Two inputs are required before any merge decision: (1) read `references/special-cases.md` for the 15-17 hand-curated cases (Phase 8 manifest footnotes + expansion), and (2) run `npm run upstream:check` to see live divergence against `upstream/main`. The script replaces the Phase 8 "manifest freshness" check: instead of comparing manifest row counts to `git diff` output, it classifies each diverged file as `registered` / `diverged-but-not-registered` / `stale` against the registry.
+Two inputs are required before any merge decision: (1) read `references/special-cases.md` for the 15-17 hand-curated cases (Phase 8 manifest footnotes + expansion), and (2) run `npm run upstream:check` to see live divergence against `upstream/main`. The script replaces the Phase 8 "manifest freshness" check: instead of comparing manifest row counts to `git diff` output, it classifies each diverged file as `registered` / `diverged-but-not-registered` / `stale` against the registry, and cross-checks registered files' upstream blobs against `references/upstream-baselines.json` for `moved-upstream`. `diverged-but-not-registered` is advisory (resolved by the §4.2 matrix); `stale` and `moved-upstream` block. For a dependency-free CI run use `npm run upstream:check:ci` (plain `node`, no `tsx`/npm install).
 
 > **Run the pre-flight check BEFORE `git merge`, not after (2026-11-20):** once the merge is in progress, `package.json` may carry conflict markers, and EVERY Node tool launched in the repo (`npx tsx`, `npm run upstream:check`, `tsc`, `vitest`) fails at startup with `ERR_INVALID_PACKAGE_CONFIG` (surfaced by `npx` as the misleading "Could not determine Node.js install directory"). If you hit that error, it almost always means an unresolved `package.json` conflict — resolve/stage it first (§3.5), then re-run. The §3 pre-flight should be done on a clean tree; the §5(e) re-run happens only after all conflicts are cleared.
 
@@ -315,7 +319,7 @@ Run all 8 checks before declaring the upstream-merge flow complete. Each is a si
 - **(b) Pi-coupling markers advisory log (no longer blocking)** — re-run the 5 sub-commands from §4.1 against the post-merge working tree; record the total hit count in the merge commit body. The only acceptable hits are inside `adapters/`, `types/`, or `__tests__/` (legal coupling zones); any hit outside these zones is acceptable (advisory) but should be tracked for the next Pi-coupling reduction cycle. Per v3.1 Phase 13 policy change (2026-07-01), this check no longer blocks the merge — see §4.2b and `docs/upstream-merge-retrospective.md` §2.1.3.
 - **(c) TypeScript compiles** — `npx tsc --noEmit` exits 0.
 - **(d) Tests are green** — `npm test` (which runs `test:prebuild` then the full vitest suite) exits 0. The quick alternative is `npx vitest run __tests__/adapter-contract.test.ts` for the parametric adapter contract. **In sandboxes**, the full suite has network/symlink-dependent flakes (`Test timed out in 5000ms`, `EPERM: symlink`, MCP version-negotiation failures) unrelated to the merge. For a high-signal check, run a focused subset of the files you actually changed/resolved (e.g. `npx vitest run --reporter=dot <changed test files>`), confirm those pass, and record the full-suite environmental failures separately in the commit body rather than treating them as merge regressions.
-- **(e) Divergence check passes — `npm run upstream:check` exits 0** (no stale registry entries; `diverged-but-not-registered` warnings are acceptable, see §4.2a category defaults). The cross-check script replaces the Phase 8 manifest-gap ≤ 10 check; per D-34, exit 1 means stale entries require registry cleanup before the merge commit.
+- **(e) Divergence check passes — `npm run upstream:check` exits 0** (no stale registry entries and no `moved-upstream` rows; `diverged-but-not-registered` warnings are acceptable, see §4.2a category defaults). The cross-check script replaces the Phase 8 manifest-gap ≤ 10 check; per D-34, exit 1 means stale entries require registry cleanup before the merge commit, and a moved-upstream blob means upstream edited a declared file — read that diff before merging.
 - **(f) Version consistency — `package.json.version` == CLI-reported version** — build then check: `npm run build:mcp-server && node mcp-server.mjs --version | head -1` must equal `node -p "require('./package.json').version"`. This catches the silent drift where `bin/mcp-server.ts` hardcoded `SERVER_VERSION` stayed at `5.2.0-0.0.6` while `package.json` was bumped to `7.0.0-0.0.1` in the v7.0.0 merge (the registry classifies `bin/*` as `ours`, and no prior checklist step compared them). Fix by injecting the version from `package.json` at build time (esbuild `define`) with a dev fallback that reads `package.json` — never a second hardcoded literal. If this drifted, record the fix in the merge commit body.
 - **(g) Commit message prefix is `upstream-merge:`** — e.g., `upstream-merge: sync v2.10.0 (N files, M conflicts resolved)`. The body should list `ours` / `theirs` / `assess` row counts and any `Refs #N` follow-up issue links.
 - **(h) Step 2 propagation complete (skipped if working branch is `main`)** — `git checkout <working-branch> && git merge main` succeeds as a fast-forward or a clean small merge. The working branch now contains the upstream changes from Step 1; if conflicts appear, they are fork-vs-fork, not upstream-vs-fork, and the resolution strategy is the fork's own (consult the relevant Phase plan, not the §4 decision tree). After Step 2, re-run (c) and (d) on the working branch to confirm the propagated state still builds and tests pass.
@@ -384,6 +388,7 @@ Actual CI workflows in this fork (per `.github/workflows/`, verified 2026-11-20 
 
 - `ci.yml` — jobs `test` (~4 min, full vitest on Linux) and `windows-recheck-paths`; **MUST be green**. This is the authoritative full-suite signal — use it instead of the flaky local `npm test` (§5(d)).
 - `check-pi-coupling.yml` — job "Detect Pi-coupling re-introduction"; **MUST be green** (the CI twin of §4.1).
+- `upstream-divergence.yml` — job "Fork delta vs upstream"; **MUST be green**. Dependency-free (`node` only, no npm install); blocks on stale / moved-upstream rows, not on unregistered divergences.
 - `no-direct-main-push.yml` — advisory; should not fire on a PR (the merge happens via `gh pr merge`, not `git push`).
 - `release.yml` — tag-driven, not relevant to the PR check.
 
@@ -435,6 +440,55 @@ Skill /release
 The `release` skill owns version bumping (`<upstream-version>-0.0.N`), CHANGELOG + README updates, the version-consistency gate, annotated tagging, and the tag-triggered publish workflow. It decides first whether the merge changed the published surface — **not every upstream merge ships a release**. Do not bump versions or push tags from within this skill; delegate to `release` so the publishing flow stays in one place.
 
 If the user declines a release (or the skill determines it is docs/meta-only), the upstream-merge flow ends here. Otherwise follow the `release` skill through tag push and publication verification.
+
+## 5.7 Post-merge wiring review (every upstream sync)
+
+The merge drill lands upstream code; it does not decide what that code does to
+this fork's universal surface. Run this on the merge branch **after every sync**
+— a release tag, an untagged `main` advance, or a red fork-delta gate — before
+any version bump. Do not answer from memory: diff the exact range and trace.
+
+1. **Wired fork surface — affected?** Diff the upstream range for engine files
+   (`git diff --name-status <old-base>..<new-base> -- src/ interfaces/ adapters/`),
+   then trace each changed symbol INTO the fork's adapter/interfaces call chains.
+   A changed **signature** is the mandatory check: an added optional parameter is
+   compatible only if every fork call site keeps its old arity; "the code path
+   runs" is not evidence the new behavior is on (the hermes fork's #326 custom-
+   message projection stayed off because no caller passed a non-empty list).
+   State per surface: unaffected / improved / broken, with `file:line` evidence
+   plus the test result. Run the §4.1 Pi-coupling grep (advisory) and record the
+   hit count; accept only the legal zones (`adapters/`, `types/`, `__tests__/`).
+2. **What improved for free?** An upstream fix is free quality for every fork
+   path riding the same engine code. Name the user-visible before/after (which
+   input failed, what works now) — it belongs in the release CHANGELOG.
+3. **Newly wireable surface? Any new candidates?** Diff the capability surface
+   between bases (handler/tool/config/export files and new config fields, not
+   store internals); also re-check stale `assess` verdicts whose named blocker
+   this range fixed. Judge every candidate on the spot: **wire** now, **planned —
+   blocked by <named gate>**, or **not-applicable — <named constraint>**. A bare
+   "new todo" row is a defect: it turns an engine change into unearned debt.
+   This fork has no CAP-index; record candidates in the merge commit body and in
+   `CHANGELOG.md` under `Unreleased` only when they carry a verdict.
+4. **Sync the docs in the same PR.** Update `CHANGELOG.md` (`Unreleased → Upstream
+   (not yet released)`), and `README.md` / `SKILL.md` only if the fork-facing
+   framing or a maintained convention actually changed. Do not edit `.planning/*`
+   archives — they are historical records.
+5. **Honest baseline, honest version.** Re-pin `upstream-baselines.json`:
+   `baselineCommit` to the absorbed upstream SHA and `upstreamBaseline` to the
+   real label. If upstream has **no tag**, write `vX+#<sha> (untagged <sha>)` —
+   never invent `vX+1`. Re-pin each upstream-present path's blob via
+   `git rev-parse <new-base>:<path>`; keep `null` for fork-only paths. Bump the
+   fork version **only** on a real upstream release tag (`<upstream-version>-0.0.N`);
+   an untagged advance keeps the current fork version. The gate's baseline is a
+   point-in-time observation, not a claim that this range has been absorbed —
+   say so in the label when it is set before a drill.
+
+The gate is `npm run upstream:check:ci` (dependency-free: plain `node`, no
+`tsx`/npm install, used by `.github/workflows/upstream-divergence.yml`). It blocks
+on **stale** and **moved-upstream** rows only; `diverged-but-not-registered`
+stays advisory because this fork resolves those by the §4.2 default matrix.
+A moved-upstream row means a declared file changed under us — read it before the
+next drill; do not register new divergences to silence the gate.
 
 ---
 

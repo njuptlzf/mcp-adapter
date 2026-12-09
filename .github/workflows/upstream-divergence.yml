@@ -1,0 +1,41 @@
+name: Upstream Divergence
+
+# Fork-owned, blocking guard: fails when a registered divergence went stale or
+# when upstream edited a registered file since the recorded baseline blob.
+# Unregistered divergences stay advisory — this fork resolves them by the
+# SKILL.md §4.2 12-category matrix, not by mandatory registration.
+# Node 22 strips TypeScript types natively, so this job needs no npm install —
+# it must stay cheap enough to run on every PR.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  divergence:
+    name: Fork delta vs upstream
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Add upstream remote
+        run: git remote add upstream https://github.com/nicobailon/pi-mcp-adapter.git
+
+      - name: Fetch upstream refs and tags
+        run: git fetch --tags upstream
+
+      - name: Check fork delta and baselines
+        run: node scripts/upstream-divergence.ts --no-fetch --no-color

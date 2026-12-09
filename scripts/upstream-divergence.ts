@@ -5,12 +5,21 @@
  *   1. Fetches `upstream/main` (with GnuTLS workaround from 08-LEARNINGS.md L-4 if the plain fetch fails)
  *   2. Cross-checks `git diff upstream/main --name-status -- '*.ts' '*.md' '*.json'` against
  *      `skills/upstream-merge/references/special-cases.md`
- *   3. Emits 3-category classification (registered / diverged-but-not-registered / stale) with ANSI color
- *   4. Exit codes: 0 = clean (no stale entries), 1 = stale entries present, 2 = fatal (fetch / parse failure)
+ *   3. Cross-checks registered paths against `skills/upstream-merge/references/upstream-baselines.json`:
+ *      a registered file whose upstream blob moved since the baseline is a merge-conflict signal
+ *   4. Emits 4-category classification (registered / diverged-but-not-registered / stale /
+ *      moved-upstream) with ANSI color
+ *   5. Exit codes: 0 = clean (no stale / moved entries), 1 = stale or moved-upstream present,
+ *      2 = fatal (fetch / parse failure)
  *
- * Color: GREEN (registered), YELLOW (diverged-but-not-registered), RED (stale / fatal).
- *   Auto-disabled in non-tty. Flags: `--no-color`, `--color` force on/off, `--base <ref>` overrides
- *   the comparison ref (default `upstream/main`).
+ * Unregistered divergences stay ADVISORY (exit 0) — this fork resolves them by the §4.2
+ * 12-category default matrix, not by mandatory registration. Stale and moved-upstream are
+ * BLOCKING: stale means a declared divergence vanished, moved means upstream edited a file
+ * we had pinned. Both require a human decision before a merge.
+ *
+ * Color: GREEN (registered), YELLOW (diverged-but-not-registered / advisory), RED (stale /
+ * moved / fatal). Auto-disabled in non-tty. Flags: `--no-color`, `--color`, `--base <ref>`
+ * (default `upstream/main`), `--no-fetch` (use the local upstream ref), `--json`.
  *
  * GnuTLS workaround: copied verbatim from 08-LEARNINGS.md L-4 (do NOT re-derive):
  *   `GIT_SSL_NO_VERIFY=1 git -c http.sslVerify=false fetch upstream --tags`
@@ -22,9 +31,14 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const LOG_PREFIX = "[divergence-check]";
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REGISTRY_PATH = resolve(
-  dirname(fileURLToPath(import.meta.url)),
+  SCRIPT_DIR,
   "../skills/upstream-merge/references/special-cases.md",
+);
+const BASELINES_PATH = resolve(
+  SCRIPT_DIR,
+  "../skills/upstream-merge/references/upstream-baselines.json",
 );
 const argv = process.argv.slice(2);
 // IF-02: --base <ref> overrides the comparison ref (default: upstream/main).
@@ -42,6 +56,9 @@ const c = useColor
 // CI-02 (Phase 15): --json emits machine-readable output for CI pipelines.
 // JSON schema documented in docs/upstream-merge-retrospective.md §12 (appendix).
 const jsonMode = argv.includes("--json");
+// CI runs with --no-fetch after its own `git fetch upstream` step, keeping the
+// job dependency-free (plain `node`, no tsx/npm install).
+const noFetch = argv.includes("--no-fetch");
 
 function runGit(args: string[], envOverride?: Record<string, string>): string {
   return execFileSync("git", args, {
@@ -122,8 +139,60 @@ function classify(diffPaths: string[], registry: Set<string>): {
   return { registered, divergedButNotRegistered, stale };
 }
 
+interface Baseline {
+  baselineCommit: string;
+  upstreamBaseline: string;
+  blobs: Record<string, string | null>;
+}
+
+function parseBaseline(): Baseline | null {
+  let text: string;
+  try {
+    text = readFileSync(BASELINES_PATH, "utf-8");
+  } catch (err) {
+    console.warn(`${LOG_PREFIX} WARN: cannot read upstream baselines at ${BASELINES_PATH}: ${(err as Error).message}; moved-upstream detection disabled`);
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(text) as Baseline;
+    if (!parsed.baselineCommit || !parsed.blobs || typeof parsed.blobs !== "object") {
+      throw new Error("missing baselineCommit or blobs");
+    }
+    return parsed;
+  } catch (err) {
+    console.warn(`${LOG_PREFIX} WARN: invalid upstream baselines (${(err as Error).message}); moved-upstream detection disabled`);
+    return null;
+  }
+}
+
+function upstreamBlob(path: string): string | null {
+  try {
+    return runGit(["rev-parse", `${baseRef}:${path}`]).trim();
+  } catch {
+    // Path does not exist at the comparison ref (fork-only file).
+    return null;
+  }
+}
+
+function detectMoved(registry: Set<string>, baseline: Baseline | null): Array<{
+  path: string;
+  was: string;
+  now: string | null;
+}> {
+  if (!baseline) return [];
+  const moved: Array<{ path: string; was: string; now: string | null }> = [];
+  for (const path of [...registry].sort()) {
+    const was = baseline.blobs[path];
+    // null = fork-owned path with no upstream blob at baseline; it cannot "move".
+    if (!was) continue;
+    const now = upstreamBlob(path);
+    if (now !== was) moved.push({ path, was, now });
+  }
+  return moved;
+}
+
 function main(): void {
-  if (!fetchUpstream()) {
+  if (!noFetch && !fetchUpstream()) {
     // Upstream unreachable (runner network) — the workflow's own intent is to
     // skip the check in this case (see pr-divergence-check.yml "check skipped").
     // Emit valid, machine-readable output and exit 0 so the CI comment step
@@ -137,6 +206,7 @@ function main(): void {
         registered: [],
         diverged_but_not_registered: [],
         stale: [],
+        moved_upstream: [],
         default_resolved_by_category: 0,
         exit_code: 0,
       }, null, 2));
@@ -148,6 +218,9 @@ function main(): void {
   const diff = parseDiff(runGit(DIFF_ARGS));
   const registry = parseRegistry();
   const { registered, divergedButNotRegistered, stale } = classify(diff, registry);
+  const baseline = parseBaseline();
+  const moved = detectMoved(registry, baseline);
+  const blocking = stale.length > 0 || moved.length > 0;
 
   // CI-02 (Phase 15): JSON output mode for CI pipelines.
   // hunk_independence is NOT predicted here (requires in-flight conflict markers).
@@ -159,15 +232,18 @@ function main(): void {
       registered,
       diverged_but_not_registered: divergedButNotRegistered,
       stale,
+      moved_upstream: moved,
+      baseline_commit: baseline?.baselineCommit ?? null,
+      upstream_baseline: baseline?.upstreamBaseline ?? null,
       default_resolved_by_category: divergedButNotRegistered.length,
-      exit_code: stale.length > 0 ? 1 : 0,
+      exit_code: blocking ? 1 : 0,
       hunk_independence_note:
         "Run SKILL.md §3.5 awk script during merge conflict for 4-category classification (different-function / same-function-different-section / same-function-same-section / import-region)",
-      schema_version: "1.0",
+      schema_version: "2.0",
       schema_documented_in: "docs/upstream-merge-retrospective.md §12 (appendix)",
     };
     console.log(JSON.stringify(output, null, 2));
-    process.exit(stale.length > 0 ? 1 : 0);
+    process.exit(blocking ? 1 : 0);
   }
 
   console.log(`${LOG_PREFIX} upstream ref: main, scanned ${diff.length} files`);
@@ -182,10 +258,17 @@ function main(): void {
   );
   for (const p of stale) console.log(`   ${p}`);
   console.log(
-    `${LOG_PREFIX} summary: ${diff.length} diverged, ${registered.length} registered, ${divergedButNotRegistered.length} default-resolved by category, ${stale.length} stale`,
+    `${c.red}✗ moved-upstream (registered file changed upstream since baseline) (${moved.length}):${c.reset}`,
   );
-  console.log(`${LOG_PREFIX} exit: ${stale.length > 0 ? 1 : 0}${stale.length > 0 ? " (stale entries require manual review)" : ""}`);
-  process.exit(stale.length > 0 ? 1 : 0);
+  for (const m of moved) console.log(`   ${m.path}  ${m.was.slice(0, 8)} → ${m.now ? m.now.slice(0, 8) : "(deleted upstream)"}`);
+  console.log(
+    `${LOG_PREFIX} baseline: ${baseline?.upstreamBaseline ?? "unavailable (moved detection disabled)"}`,
+  );
+  console.log(
+    `${LOG_PREFIX} summary: ${diff.length} diverged, ${registered.length} registered, ${divergedButNotRegistered.length} default-resolved by category, ${stale.length} stale, ${moved.length} moved-upstream`,
+  );
+  console.log(`${LOG_PREFIX} exit: ${blocking ? 1 : 0}${blocking ? " (stale / moved-upstream entries require a merge drill)" : ""}`);
+  process.exit(blocking ? 1 : 0);
 }
 
 void main();

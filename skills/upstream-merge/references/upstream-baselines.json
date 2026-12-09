@@ -1,0 +1,23 @@
+{
+  "baselineCommit": "f7a63f37d9168bd9b79c7c633f22591e02badd1c",
+  "upstreamBaseline": "v7.0.1+#f7a63f3 (untagged f7a63f3; gate-adoption observation — fork has NOT absorbed this range)",
+  "blobs": {
+    "interfaces/agent-paths.ts": null,
+    "interfaces/sampling.ts": null,
+    "package.json": "2e7438ac8341ae92beb678f26d781b2eea9c659e",
+    "vitest.config.ts": "cfaefe91ba1a00072e0a1489cd8737d3cb884f98",
+    "tsconfig.json": "e4a76604082be32d09e5672e7f6e93fc3e156b2b",
+    "README.md": "ad01bfc12fc3ab7edf11206787b3e8baba3b0891",
+    "MAPPING.md": null,
+    "CHANGELOG.md": "b473ba7b662f3f15b9a4c501e8b7863c6220704e",
+    "bin/mcp-server.ts": null,
+    "adapters/protocol-sampling-forwarder.ts": null,
+    "adapters/protocol-elicitation-forwarder.ts": null,
+    "skills/mcp-adapter/SKILL.md": null,
+    "skills/mcp-adapter/references/generate.md": null,
+    "skills/mcp-adapter/references/deploy.md": null,
+    "skills/mcp-adapter/references/verify.md": null,
+    "skills/mcp-adapter/references/resolver.md": null,
+    "skills/mcp-adapter/references/deploy-examples.md": null
+  }
+}
