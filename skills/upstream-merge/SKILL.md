@@ -324,14 +324,6 @@ Run all 8 checks before declaring the upstream-merge flow complete. Each is a si
 - **(g) Commit message prefix is `upstream-merge:`** — e.g., `upstream-merge: sync v2.10.0 (N files, M conflicts resolved)`. The body should list `ours` / `theirs` / `assess` row counts and any `Refs #N` follow-up issue links.
 - **(h) Step 2 propagation complete (skipped if working branch is `main`)** — `git checkout <working-branch> && git merge main` succeeds as a fast-forward or a clean small merge. The working branch now contains the upstream changes from Step 1; if conflicts appear, they are fork-vs-fork, not upstream-vs-fork, and the resolution strategy is the fork's own (consult the relevant Phase plan, not the §4 decision tree). After Step 2, re-run (c) and (d) on the working branch to confirm the propagated state still builds and tests pass.
 
-> **GitNexus pre-commit check (per AGENTS.md) + its side effects (2026-11-20):** `gitnexus_detect_changes` is mandatory before committing. On a fresh clone the index is absent (`No indexed repositories found`) — run `gitnexus analyze` once first (~77 s, builds ~9.5k nodes). Beware: `analyze` REWRITES `AGENTS.md` / `CLAUDE.md` GitNexus stat numbers (e.g. 2995→9460 symbols) and touches the six `.claude/skills/gitnexus/*.md` files (LF/CRLF churn). These are tool side effects, NOT part of your merge — restore them before staging/committing:
->
-> ```bash
-> gitnexus detect-changes          # expect: Risk level low, affected processes 0 for a docs/config-only merge
-> git checkout HEAD -- AGENTS.md CLAUDE.md .claude/skills/gitnexus/
-> git status                       # only your intended merge files remain
-> ```
-
 When steps (a)–(g) PASS, the merge is locally complete on the feature branch. **Do NOT push directly to `main`** — proceed to the §5.5 PR sub-flow below. When step (h) also PASS (post-PR-merge), the upstream-merge flow is fully complete on both `main` and the working branch.
 
 ## 5.5 PR sub-flow (mandatory — bridges local merge to merged `main`)
