@@ -12,7 +12,8 @@ description: >
   Applies ours/theirs/manual decisions per a 4-section decision tree. Triggers
   the 5-step follow-up issue flow when Pi-coupling is re-introduced. Use when
   user says "merge upstream", "sync fork", "upstream conflict",
-  "resolve upstream merge", or "/upstream-merge".
+  "resolve upstream merge", or "/upstream-merge". An untagged upstream target is
+  gated on explicit user confirmation (§1.1).
 ---
 
 # Upstream Merge (fork-maintainer)
@@ -52,9 +53,11 @@ separately:
 1. **Fetch upstream** — `git fetch upstream` (GnuTLS workaround per the §2
    note if needed).
 2. **Run pre-flight** — `npm run upstream:check` (§3) to see live divergence.
+2b. **Untagged-upstream gate** — §1.1: if the target is not a release tag, ask
+    the user before merging.
 3. **Step 1: `upstream/main` → `<feature-branch>`** — `git merge upstream/main`.
-   Resolve conflicts using the decision tree (§4). The merge commit lands on
-   the **feature branch, NOT on `main`**.
+    Resolve conflicts using the decision tree (§4). The merge commit lands on
+    the **feature branch, NOT on `main`**.
 4. **§5.5 PR flow** — push the feature branch → open PR → wait for CI → merge
    → delete branch (per the §5.5 sub-flow at the end of this skill).
 5. **Step 2: `<feature-branch>` → `<working-branch>`** (post-PR-merge) — `git
@@ -83,11 +86,30 @@ confine the conflict surface to the smaller `main` branch.
 means no CI gate, no review checkpoint, no squash-merge cleanup. The hook
 exists for a reason; respect it.
 
+### 1.1 Untagged-upstream release gate (mandatory)
+
+The fork's version is `<latest upstream release>-<fork-rev>` (e.g. `7.0.1-0.0.2`)
+and upstream commits to `main` between tags, so the usual merge target is
+**untagged**. Absorbing it moves no version base and ships upstream code that has
+no release behind it — the fork owner's call, not the drill's.
+
+| Target | Action |
+|---|---|
+| The newest upstream release tag | Merge normally; `release` bumps `<tag>-0.0.<n>` (§5.6). |
+| Untagged, no newer tag than the fork's base | **Ask the user first**: name the commits/PRs and say the version base will not move. Merge only on explicit confirmation. |
+| Untagged, a newer tag exists beyond the base | Stop at that tag; trailing commits are a separate gated range. |
+
+"Commits exist to merge" is not authorization — the answer is per SHA range, and
+a "yes" covers only the range shown; record it in the merge/PR body. Commands and
+rationale: [references/untagged-release-gate.md](references/untagged-release-gate.md).
+
 ## 2. When to invoke
 
 The decision tree (§4) is invoked within Step 1 of the two-step flow, at
 any of three points:
 
+- **(0) Gate**, before any of the below: §1.1 puts an untagged target range to
+  the user before a single conflict is resolved.
 - **(a) Pre-flight**, after `git fetch upstream` and before `git merge
   upstream/main`. Run `npm run upstream:check` (§3) to surface live
   divergence, then walk the per-file decision tree before any conflict
@@ -109,23 +131,20 @@ If on `main` already, the flow ends at Step 1.
 > http.sslVerify=false fetch upstream --tags` (verbatim from
 > `08-LEARNINGS.md` L-4).
 >
-> **Proxy workaround (Windows sandboxes, 2026-11-20; revised 2026-11-20 follow-ups):** If fetch fails with
-> `CONNECT tunnel failed, response 502` even though `https_proxy` is set in the
-> environment, Git Bash does not always honour the env vars. Set the proxy
-> explicitly from the **live** environment value — do NOT hardcode a port:
+> **Proxy workaround (Windows sandboxes, 2026-11-20):** when fetch fails with
+> `CONNECT tunnel failed, response 502` even though `https_proxy` is set, Git Bash
+> is ignoring the env var — point git at the **live** value (the port changes per
+> sandbox session; never hardcode one):
 >
 > ```bash
-> echo "$https_proxy"          # e.g. http://127.0.0.1:55173 — the port CHANGES between sandbox sessions
-> git config --global http.proxy "$https_proxy"
+> git config --global http.proxy "$https_proxy"   # echo it first to confirm
 > git config --global https.proxy "$https_proxy"
 > ```
 >
-> Concrete ports seen: `60105` (2026-11-20 earlier session), `55173` (2026-11-20 follow-ups session).
-> A stale hardcoded port fails with `Failed to connect to github.com:443 over proxy ... Could not connect to server`.
-> Direct connections fail in these sandboxes — do not bother unsetting the proxy.
-> The `upstream:check` script shells out to `git fetch` internally, so this must be
-> configured before running the pre-flight check or it exits 2.
-> Even with the correct proxy, a one-off `RPC failed; curl 7 CONNECT tunnel failed, response 502` can happen on fetch/pull — **retry once** (e.g. `git -c http.proxy="$https_proxy" -c https.proxy="$https_proxy" fetch origin`) before treating it as fatal; the follow-ups session hit this on the post-merge `pull` and a plain retry succeeded.
+> A stale port reproduces `Failed to connect to github.com:443 over proxy`;
+> direct connections fail too, so do not unset it. `upstream:check` shells out to
+> `git fetch`, so set this before the §3 pre-flight or it exits 2. A one-off 502
+> on fetch/pull can still be transient — **retry once** before calling it fatal.
 
 ## 3. Read the special-cases registry and run the divergence check
 
@@ -352,20 +371,7 @@ gh pr create \
   --base main \
   --head upstream-merge/<version> \
   --title "upstream-merge: sync <version> (<N> commits, <M> files diverged)" \
-  --body "$(cat <<'EOF'
-## Upstream merge <short-sha>
-
-- Base ref: upstream/main @ <upstream-sha>
-- Files merged: <N> (ours: <a> / theirs: <b> / assess: <c> / manual: <d>)
-- Conflicts resolved: <M>
-- Pi-coupling re-introductions: <K>
-- Follow-up issues: #<N>, #<N>
-- Manifest staleness: |raw - manifest| = <Δ> (acceptable ≤ 10)
-- Checklist: 7/7 gating PASS (Step 2 propagation (h) after merge)
-
-Refs: <list of follow-up issues>
-EOF
-)"
+  --body-file <body.md>   # structure: references/pi-coupling-markers.md §"PR template"
 ```
 
 If `gh` CLI is not authenticated, log in first: `gh auth login` (or use a Personal Access Token via `GH_TOKEN`). If `gh` is unavailable (some sandboxed environments), push the branch and create the PR manually via the GitHub web UI, citing the body template above.
@@ -440,47 +446,41 @@ this fork's universal surface. Run this on the merge branch **after every sync**
 — a release tag, an untagged `main` advance, or a red fork-delta gate — before
 any version bump. Do not answer from memory: diff the exact range and trace.
 
-1. **Wired fork surface — affected?** Diff the upstream range for engine files
-   (`git diff --name-status <old-base>..<new-base> -- src/ interfaces/ adapters/`),
-   then trace each changed symbol INTO the fork's adapter/interfaces call chains.
+1. **Wired fork surface — affected?** Diff the engine range
+   (`git diff --name-status <old-base>..<new-base> -- src/ interfaces/ adapters/`)
+   and trace each changed symbol into the fork's adapter/interfaces call chains.
    A changed **signature** is the mandatory check: an added optional parameter is
-   compatible only if every fork call site keeps its old arity; "the code path
-   runs" is not evidence the new behavior is on (the hermes fork's #326 custom-
-   message projection stayed off because no caller passed a non-empty list).
-   State per surface: unaffected / improved / broken, with `file:line` evidence
-   plus the test result. Run the §4.1 Pi-coupling grep (advisory) and record the
-   hit count; accept only the legal zones (`adapters/`, `types/`, `__tests__/`).
+   compatible only if every fork call site keeps its old arity — "the code path
+   runs" is not evidence the new behavior is on (the hermes fork's #326 projection
+   stayed off because no caller passed a non-empty list). State per surface:
+   unaffected / improved / broken with `file:line` + test result, and record the
+   §4.1 Pi-coupling grep hit count (legal zones only: `adapters/`, `types/`,
+   `__tests__/`).
 2. **What improved for free?** An upstream fix is free quality for every fork
    path riding the same engine code. Name the user-visible before/after (which
    input failed, what works now) — it belongs in the release CHANGELOG.
-3. **Newly wireable surface? Any new candidates?** Diff the capability surface
-   between bases (handler/tool/config/export files and new config fields, not
-   store internals); also re-check stale `assess` verdicts whose named blocker
-   this range fixed. Judge every candidate on the spot: **wire** now, **planned —
-   blocked by <named gate>**, or **not-applicable — <named constraint>**. A bare
-   "new todo" row is a defect: it turns an engine change into unearned debt.
-   This fork has no CAP-index; record candidates in the merge commit body and in
-   `CHANGELOG.md` under `Unreleased` only when they carry a verdict.
-4. **Sync the docs in the same PR.** Update `CHANGELOG.md` (`Unreleased → Upstream
-   (not yet released)`), and `README.md` / `SKILL.md` only if the fork-facing
-   framing or a maintained convention actually changed. Do not edit `.planning/*`
-   archives — they are historical records.
+3. **Newly wireable surface?** Diff the capability surface between bases
+   (handler/tool/config/export files, new config fields — not store internals) and
+   re-check stale `assess` verdicts whose blocker this range fixed. Judge each
+   candidate now: **wire**, **planned — blocked by <gate>**, or
+   **not-applicable — <constraint>**; a bare "new todo" row turns an engine change
+   into unearned debt. No CAP-index here — record verdicts in the merge commit
+   body and in `CHANGELOG.md` `Unreleased` only when they carry one.
+4. **Sync docs in the same PR.** `CHANGELOG.md` (`Unreleased → Upstream (not yet
+   released)`), plus `README.md` / `SKILL.md` only when fork-facing framing or a
+   convention changed. Never edit `.planning/*` archives.
 5. **Honest baseline, honest version.** Re-pin `upstream-baselines.json`:
-   `baselineCommit` to the absorbed upstream SHA and `upstreamBaseline` to the
-   real label. If upstream has **no tag**, write `vX+#<sha> (untagged <sha>)` —
-   never invent `vX+1`. Re-pin each upstream-present path's blob via
-   `git rev-parse <new-base>:<path>`; keep `null` for fork-only paths. Bump the
-   fork version **only** on a real upstream release tag (`<upstream-version>-0.0.N`);
-   an untagged advance keeps the current fork version. The gate's baseline is a
-   point-in-time observation, not a claim that this range has been absorbed —
-   say so in the label when it is set before a drill.
+   `baselineCommit` = absorbed SHA, `upstreamBaseline` = the real label
+   (`vX+#<sha>` when untagged — never an invented `vX+1`), blobs via
+   `git rev-parse <new-base>:<path>`, `null` for fork-only paths. Version moves
+   only on a real upstream tag (§1.1). A baseline set before a drill is a
+   point-in-time observation, not a claim that the range is absorbed — say so.
 
-The gate is `npm run upstream:check:ci` (dependency-free: plain `node`, no
-`tsx`/npm install, used by `.github/workflows/upstream-divergence.yml`). It blocks
-on **stale** and **moved-upstream** rows only; `diverged-but-not-registered`
-stays advisory because this fork resolves those by the §4.2 default matrix.
-A moved-upstream row means a declared file changed under us — read it before the
-next drill; do not register new divergences to silence the gate.
+The gate is `npm run upstream:check:ci` (plain `node`, no `tsx`/npm install; CI:
+`.github/workflows/upstream-divergence.yml`). It blocks on **stale** and
+**moved-upstream** only; `diverged-but-not-registered` stays advisory (§4.2
+resolve those). A moved-upstream row means a declared file changed under us —
+read it before the next drill; never register new divergences to silence it.
 
 ---
 
