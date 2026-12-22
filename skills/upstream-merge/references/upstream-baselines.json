@@ -1,6 +1,6 @@
 {
   "baselineCommit": "f7a63f37d9168bd9b79c7c633f22591e02badd1c",
-  "upstreamBaseline": "v7.0.1+#f7a63f3 (untagged f7a63f3; gate-adoption observation — fork has NOT absorbed this range)",
+  "upstreamBaseline": "v7.0.1+#f7a63f3 (untagged f7a63f3; absorbed by PR #48, squash 50a9703)",
   "blobs": {
     "interfaces/agent-paths.ts": null,
     "interfaces/sampling.ts": null,
