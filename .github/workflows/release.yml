@@ -1,23 +1,38 @@
-name: Release
+name: Publish to npm
 
-# Publish @njuptlzf/mcp-adapter to npm on version tags.
-# Issue #22 — release pipeline: tag -> esbuild bundle -> npm publish --access
-# public --tag latest. Nothing else: the package itself carries the prebuilt
-# mcp-server.mjs (package.json `files`), so npm is the only distribution
-# channel and no GitHub Release is created.
+# Publish @njuptlzf/mcp-adapter to npm on version tags (issue #22).
+#
+# Structure mirrors the sibling repo pi-hermes-memory.scoped's publish
+# workflow: a `verify` job that refuses to publish the wrong thing, then a
+# separate `publish` job that re-checks out the resolved ref and publishes it
+# under the requested dist-tag.
+#
+# Deliberate deviations from the sibling workflow, all recorded here so the
+# next reader does not "fix" them back:
+#   * The file is still named release.yml (npm matches the *filename*, and a
+#     renamed workflow silently breaks trusted publishing).
+#   * No `release` job: npm is the only distribution channel, the package
+#     carries the prebuilt mcp-server.mjs, so no GitHub Release is created.
+#   * No `environment:` on the publish job, so the npm trusted-publisher entry
+#     can be a single row with an empty environment.
+#   * A prerelease version (this fork's `7.x.y-0.0.z` scheme) is allowed on the
+#     `latest` dist-tag: that is how fork builds reach installers. The sibling
+#     repo forbids it because its prereleases are previews; here it is the norm.
 #
 # Auth is npm **trusted publishing** (OIDC), not a long-lived secret: the job
 # declares `id-token: write`, npm exchanges the GitHub OIDC token for a
 # short-lived publish credential, and provenance is attached. No `NPM_TOKEN`
-# exists to expire — on 2026-12-22 v7.0.1-0.0.3 failed with `npm error code
+# exists to expire - on 2026-12-22 v7.0.1-0.0.3 failed with `npm error code
 # E404` because the old granular token (last rotated 2026-09-02) had expired.
 #
 # One-time setup on npmjs.com, package @njuptlzf/mcp-adapter -> Settings ->
 # Trusted publishing -> GitHub Actions:
 #   repository  njuptlzf/mcp-adapter
-#   workflow    release.yml        (this file's name — npm matches the filename)
+#   workflow    release.yml        (this file's name - npm matches the filename)
 #   environment (leave empty; this workflow declares none)
-# Until that entry exists npm refuses the OIDC exchange.
+# Until that entry exists npm refuses the OIDC exchange with
+# `E404 The requested resource ... could not be found or you do not have
+# permission to access it.` - the package is never even considered.
 #
 # workflow_dispatch republishes an existing tag without re-pushing it (tags are
 # immutable once published); `ref` is what gets checked out and published.
@@ -37,38 +52,155 @@ on:
         required: true
         default: latest
         type: string
+      dry-run:
+        description: 'Verify only - run every check, publish nothing'
+        required: false
+        default: false
+        type: boolean
+
+# One publish at a time. A tag push and a dispatch for the same version must not
+# race each other into npm.
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  release:
+  verify:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write # OIDC trusted publishing + provenance. No NPM_TOKEN.
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+      version: ${{ steps.version.outputs.version }}
+      dist-tag: ${{ steps.resolve.outputs.dist-tag }}
+      dry-run: ${{ steps.resolve.outputs.dry-run }}
+      already-published: ${{ steps.version.outputs.already-published }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Resolve target ref and dist-tag
+        id: resolve
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_DIST_TAG: ${{ inputs['dist-tag'] }}
+          INPUT_DRY_RUN: ${{ inputs['dry-run'] }}
+          TRIGGER_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          ref="${INPUT_REF:-$TRIGGER_REF}"
+          if [ -z "$ref" ]; then
+            echo "::error::Could not resolve a ref to publish."
+            exit 1
+          fi
+          {
+            echo "ref=$ref"
+            echo "dist-tag=${INPUT_DIST_TAG:-latest}"
+            echo "dry-run=${INPUT_DRY_RUN:-false}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved ref=$ref dist-tag=${INPUT_DIST_TAG:-latest} dry-run=${INPUT_DRY_RUN:-false}"
+
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ steps.resolve.outputs.ref }}
           fetch-depth: 0
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           # npm >= 11.5.1 is required for OIDC trusted publishing.
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Verify version, tag and registry state
+        id: version
+        env:
+          RESOLVED_REF: ${{ steps.resolve.outputs.ref }}
+          DIST_TAG: ${{ steps.resolve.outputs.dist-tag }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "package.json version: $version"
+          echo "node $(node --version), npm $(npm --version)"
+          echo "commit $(git rev-parse HEAD)"
 
-      - name: Build public dist (tsc)
-        run: npm run build:public
+          # A v* ref must name exactly the version being published, so a stray
+          # or reused tag can never publish a different package.json.
+          tag="${RESOLVED_REF#refs/tags/}"
+          case "$tag" in
+            v*)
+              if [ "$tag" != "v$version" ]; then
+                echo "::error::Tag $tag does not match package.json version $version. Bump package.json before tagging."
+                exit 1
+              fi
+              echo "Tag $tag matches package.json."
+              ;;
+          esac
 
-      - name: Build mcp-server bundle (esbuild)
-        run: npm run build:mcp-server
+          # Already on npm is not a failure: it means this is a re-run or a
+          # second dispatch for the same version. Skip publishing and carry on,
+          # so the run reports green instead of dying on a 403.
+          if npm view "@njuptlzf/mcp-adapter@$version" version >/dev/null 2>&1; then
+            echo "already-published=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::@njuptlzf/mcp-adapter@$version is already on npm - skipping the publish step."
+          else
+            echo "already-published=false" >> "$GITHUB_OUTPUT"
+            echo "npm has no @njuptlzf/mcp-adapter@$version yet."
+          fi
 
+      - run: npm ci
+
+      # `npm test` builds this example first (test:prebuild), exactly as CI does,
+      # so its dependencies must be present before the suite runs.
+      - name: Build interactive visualizer example
+        run: |
+          npm install --prefix examples/interactive-visualizer --no-package-lock --no-audit --no-fund
+          npm run --prefix examples/interactive-visualizer build
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests
+        run: npm test
+
+      - name: Production pack smoke test
+        run: npm pack --dry-run
+
+      - name: Check release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if grep -qF "## [$VERSION]" CHANGELOG.md; then
+            echo "CHANGELOG.md has a $VERSION section."
+          else
+            echo "::warning::CHANGELOG.md has no $VERSION section - the release is unlisted in the changelog."
+          fi
+
+  publish:
+    needs: verify
+    if: needs.verify.outputs.already-published != 'true' && needs.verify.outputs.dry-run != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC trusted publishing + provenance. No NPM_TOKEN.
+    steps:
+      # A second checkout of the same ref: the publish job owns the upload, so it
+      # must build its own tree from the ref the verify job approved.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci
+
+      # prepack/prepublishOnly run the tsc + esbuild builds, so the tarball
+      # carries dist/ and mcp-server.mjs without a separate build step here.
       - name: Publish to npm
-        run: npm publish --access public --tag "${{ inputs['dist-tag'] || 'latest' }}"
+        run: npm publish --access public --tag "${{ needs.verify.outputs.dist-tag }}"
