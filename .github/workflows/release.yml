@@ -1,8 +1,10 @@
 name: Release
 
 # Publish @njuptlzf/mcp-adapter to npm on version tags.
-# Issue #22 — release pipeline: tag -> esbuild bundle -> GitHub Release asset
-#                                 -> npm publish --access public --tag latest
+# Issue #22 — release pipeline: tag -> esbuild bundle -> npm publish --access
+# public --tag latest. Nothing else: the package itself carries the prebuilt
+# mcp-server.mjs (package.json `files`), so npm is the only distribution
+# channel and no GitHub Release is created.
 #
 # Auth is npm **trusted publishing** (OIDC), not a long-lived secret: the job
 # declares `id-token: write`, npm exchanges the GitHub OIDC token for a
@@ -37,13 +39,13 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write # OIDC trusted publishing + provenance. No NPM_TOKEN.
     steps:
       - name: Checkout
@@ -70,10 +72,3 @@ jobs:
 
       - name: Publish to npm
         run: npm publish --access public --tag "${{ inputs['dist-tag'] || 'latest' }}"
-
-      - name: Create GitHub Release with asset
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.ref || github.ref_name }}
-          files: mcp-server.mjs
-          generate_release_notes: true

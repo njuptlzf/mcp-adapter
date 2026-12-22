@@ -16,7 +16,7 @@ Paste either line into your AI coding agent and let it do the work. "Latest" res
 **Upgrade to the latest:**
 > Update the `@njuptlzf/mcp-adapter` MCP server to the latest published version and verify it still connects.
 
-No npm? Download the prebuilt `mcp-server.mjs` from [Releases](https://github.com/njuptlzf/mcp-adapter/releases/latest) and run it with `node` — see [Prebuilt bundle](#prebuilt-bundle--no-npm-run-with-node). Prefer to do it yourself? See [Install](#install) below.
+No npm? Fetch the prebuilt `mcp-server.mjs` straight from the package on [unpkg](https://unpkg.com/@njuptlzf/mcp-adapter/mcp-server.mjs) and run it with `node` — see [Prebuilt bundle](#prebuilt-bundle--no-npm-run-with-node). Prefer to do it yourself? See [Install](#install) below.
 
 ## What this fork changes
 
@@ -122,15 +122,15 @@ If you already installed the package globally, `"command": "mcp-server"` works t
 
 ### Prebuilt bundle — no npm, run with node
 
-Don't want a package manager? Every GitHub Release ships a self-contained `mcp-server.mjs` (Node and the MCP SDK are bundled in). Download it once and run it directly with `node` — works in agents like Qoder that just exec a command:
+Don't want a package manager? The published package ships a self-contained `mcp-server.mjs` (Node and the MCP SDK are bundled in). Download it once from the registry CDN and run it directly with `node` — works in agents like Qoder that just exec a command:
 
 ```bash
 # Current release (7.0.1-0.0.3)
 curl -fL -o /home/lib/mcp-server/mcp-server.mjs \
-  https://github.com/njuptlzf/mcp-adapter/releases/download/v7.0.1-0.0.3/mcp-server.mjs
+  https://unpkg.com/@njuptlzf/mcp-adapter@7.0.1-0.0.3/mcp-server.mjs
 ```
 
-For the newest build, use the `mcp-server.mjs` asset on the [latest release](https://github.com/njuptlzf/mcp-adapter/releases/latest) (or the stable URL `https://github.com/njuptlzf/mcp-adapter/releases/latest/download/mcp-server.mjs`).
+For the newest build, drop the version pin: `https://unpkg.com/@njuptlzf/mcp-adapter/mcp-server.mjs` always serves the file from the latest npm publish.
 
 Then register **one** MCP server — the adapter — in your agent, pointing at that file:
 

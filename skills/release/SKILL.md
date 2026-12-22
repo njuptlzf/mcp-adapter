@@ -4,10 +4,10 @@ description: >
   Fork-maintainer workflow for publishing a release of njuptlzf/mcp-adapter after an
   upstream merge. Bumps the fork version to `<upstream-version>-0.0.N`, updates the
   release docs it owns (CHANGELOG.md release section + README.md fork-version line
-  and prebuilt-bundle download URL), verifies version consistency
+  and prebuilt-bundle CDN URL), verifies version consistency
   (package.json == CLI == tag), creates an annotated
   `v<version>` tag and pushes it to trigger `.github/workflows/release.yml`
-  (npm publish + GitHub Release with the mcp-server.mjs asset). Invoked as the final
+  (npm publish only — npm is the sole distribution channel). Invoked as the final
   optional step of the `upstream-merge` skill, and directly when the user says
   "release", "publish", "bump version", "tag a release", or "cut a release" for this
   fork. Decides first whether a release is warranted — not every merge ships one.
@@ -15,7 +15,7 @@ description: >
 
 # Release (fork release after upstream merge)
 
-Publishes `njuptlzf/mcp-adapter` to npm and GitHub Releases. The release is triggered
+Publishes `njuptlzf/mcp-adapter` to npm (no GitHub Release step). The release is triggered
 **only by pushing a `v*` tag** (`.github/workflows/release.yml`) — there is no manual
 publish step in this flow. This skill is the last, optional step of the
 `upstream-merge` workflow; it is also usable on its own.
@@ -62,7 +62,7 @@ Release <version>:
 - [ ] Step 5: Verify version consistency (package.json == CLI == intended tag)
 - [ ] Step 6: Commit + PR (HARD RULE: never commit to main directly), merge with --admin --squash
 - [ ] Step 7: Create annotated tag on main's merge commit, push tag to trigger release.yml
-- [ ] Step 8: Verify CI release run + GitHub Release + npm package
+- [ ] Step 8: Verify CI release run + npm package + unpkg bundle URL
 ```
 
 ### Step 1–2: Decide and version
@@ -107,7 +107,7 @@ The release skill owns these two docs — update both before tagging.
 ```bash
 # Current release (7.0.1-0.0.1)
 curl -fL -o /home/lib/mcp-server/mcp-server.mjs \
-  https://github.com/njuptlzf/mcp-adapter/releases/download/v7.0.1-0.0.1/mcp-server.mjs
+  https://unpkg.com/@njuptlzf/mcp-adapter@7.0.1-0.0.1/mcp-server.mjs
 ```
 
 Refresh all three values in one pass, derived from the files you just bumped — never hardcode the new version by hand:
@@ -121,7 +121,7 @@ const [v, up] = process.argv.slice(1);
 let s = fs.readFileSync("README.md", "utf8");
 s = s.replace(/(currently `)[^`]+(` \(tracks upstream `v)[^`]+(`\))/, `$1${v}$2${up}$3`);
 s = s.replace(/# Current release \([^)]*\)/, `# Current release (${v})`);
-s = s.replace(/releases\/download\/v[^/\s)]+\/mcp-server\.mjs/, `releases/download/v${v}/mcp-server.mjs`);
+s = s.replace(/unpkg\.com\/@njuptlzf\/mcp-adapter@[^/\s)]+\/mcp-server\.mjs/, `unpkg.com/@njuptlzf/mcp-adapter@${v}/mcp-server.mjs`);
 fs.writeFileSync("README.md", s);
 ' "$NEW" "$UP"
 ```
@@ -129,12 +129,12 @@ fs.writeFileSync("README.md", s);
 Verify every spot now carries the new version:
 
 ```bash
-grep -nE 'currently `|Current release|releases/download/v' README.md
+grep -nE 'currently `|Current release|unpkg\.com/@njuptlzf/mcp-adapter@' README.md
 # all three lines must show <version> (and v<upstream-version> on the fork line)
 grep -nE '[0-9]+\.[0-9]+\.[0-9]+(-0\.0\.[0-9]+)?' README.md | head -20
 ```
 
-The pinned download URL will 404 until Step 7 pushes the tag — that is expected; it is created by `release.yml`, not by this commit. Do not flag it as a broken link during the PR.
+The pinned unpkg URL will 404 until Step 7 publishes to npm — that is expected; the file only exists on the CDN once the version is on the registry. Do not flag it as a broken link during the PR.
 
 Do not blindly touch upstream-owned sections (comparison tables, docs links, the npx/Pi install instructions) — only the two fork-owned spots above. If the merge left duplicate headings (e.g. repeated `## What's new in 7.0`), flag them to the user as a cleanup item rather than silently rewriting upstream framing.
 
@@ -182,7 +182,7 @@ git tag -n1 -l "v<version>"                 # verify annotated message
 git push origin "v<version>"                # pushes tag -> triggers release.yml
 ```
 
-This push is the publish action — it runs `npm publish --access public --tag latest` and creates a GitHub Release with `mcp-server.mjs` attached. Authentication is npm **trusted publishing (OIDC)**: the job holds `id-token: write` and no `NPM_TOKEN` secret exists, so nothing expires between releases. npm only accepts the OIDC exchange once the package lists this repo and this workflow **filename** under *Settings → Trusted publishing* (`njuptlzf/mcp-adapter` + `release.yml`); a renamed workflow file silently breaks publishing.
+This push is the publish action — it runs `npm publish --access public --tag latest`. npm is the only distribution channel: the package carries the prebuilt `mcp-server.mjs` in `files`, and `release.yml` has no GitHub Release step. Authentication is npm **trusted publishing (OIDC)**: the job holds `id-token: write` and no `NPM_TOKEN` secret exists, so nothing expires between releases. npm only accepts the OIDC exchange once the package lists this repo and this workflow **filename** under *Settings → Trusted publishing* (`njuptlzf/mcp-adapter` + `release.yml`); a renamed workflow file silently breaks publishing.
 
 If the tag is already pushed but publishing failed, do **not** re-push the tag — dispatch against it instead:
 
@@ -196,9 +196,8 @@ gh workflow run Release --repo njuptlzf/mcp-adapter --ref main \
 ```bash
 gh run list --repo njuptlzf/mcp-adapter --workflow=Release --limit 3
 gh run view <run-id> --repo njuptlzf/mcp-adapter     # wait for success
-gh release view "v<version>" --repo njuptlzf/mcp-adapter
 npm view @njuptlzf/mcp-adapter@<version> version     # confirm npm published
-curl -fsSI "https://github.com/njuptlzf/mcp-adapter/releases/download/v<version>/mcp-server.mjs" | head -1  # link in README now resolves
+curl -fsSI "https://unpkg.com/@njuptlzf/mcp-adapter@<version>/mcp-server.mjs" | head -1  # README bundle link now resolves
 ```
 
 ### Troubleshooting a failed `Publish to npm`
