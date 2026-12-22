@@ -182,7 +182,14 @@ git tag -n1 -l "v<version>"                 # verify annotated message
 git push origin "v<version>"                # pushes tag -> triggers release.yml
 ```
 
-This push is the publish action — it runs `npm publish --access public --tag latest` and creates a GitHub Release with `mcp-server.mjs` attached. Requires repo secret `NPM_TOKEN`.
+This push is the publish action — it runs `npm publish --access public --tag latest` and creates a GitHub Release with `mcp-server.mjs` attached. Authentication is npm **trusted publishing (OIDC)**: the job holds `id-token: write` and no `NPM_TOKEN` secret exists, so nothing expires between releases. npm only accepts the OIDC exchange once the package lists this repo and this workflow **filename** under *Settings → Trusted publishing* (`njuptlzf/mcp-adapter` + `release.yml`); a renamed workflow file silently breaks publishing.
+
+If the tag is already pushed but publishing failed, do **not** re-push the tag — dispatch against it instead:
+
+```bash
+gh workflow run Release --repo njuptlzf/mcp-adapter --ref main \
+  -f ref=v<version> -f dist-tag=latest
+```
 
 ### Step 8: Verify publication
 
@@ -202,19 +209,20 @@ then filter for `npm error`. The tag stays pushed either way — never delete an
 republished and needs a new fork counter).
 
 - **`npm error code E404 ... PUT https://registry.npmjs.org/@njuptlzf%2fmcp-adapter - Not found`**
-  — npm answers 404, not 401/403, when the token may not publish that scope: expired granular
-  token (default lifetime ≤ 90 days), revoked token, or wrong scope permission. Confirm the
-  secret's age with `gh secret list --repo njuptlzf/mcp-adapter` (`NPM_TOKEN` carries an
-  `updatedAt`) and that the version is absent with
-  `npm view @njuptlzf/mcp-adapter dist-tags`. Fix is a new **granular** token with
-  *Read and write* on the `@njuptlzf` scope (no expiry, or longer than the release cadence),
-  stored as the `NPM_TOKEN` repo secret — the skill never handles the raw token.
-  Then re-run only the failed job: `gh run rerun <run-id> --repo njuptlzf/mcp-adapter --failed`.
+  — npm answers 404, not 401/403, whenever the publishing identity is not acceptable: the
+  trusted-publisher entry is missing or names a different repo/workflow/environment, or (on the
+  older path) a `NODE_AUTH_TOKEN`-style secret expired (granular tokens default to ≤ 90 days).
+  Check both sides — `npm view @njuptlzf/mcp-adapter dist-tags` (nothing published) and the
+  package's *Settings → Trusted publishing* row — before changing anything. Never invent or ask
+  for a raw token; fix the trusted-publisher entry, then
+  `gh workflow run Release --repo njuptlzf/mcp-adapter --ref main -f ref=v<version> -f dist-tag=latest`.
+- **`EOTP` / "one-time password required"** — the exchange fell back to a token path instead of
+  OIDC; check that `id-token: write` is present and no `NODE_AUTH_TOKEN` env is set.
 - **`npm error code E409` / "cannot publish over previously published version"** — the version
   exists on npm. Do not kludge the same version; bump the fork counter `<N>` and repeat
   Steps 3–7.
-- **`ENEEDAUTH`** — the workflow env lost `NODE_AUTH_TOKEN` (secret renamed or empty); the
-  publish step needs `secrets.NPM_TOKEN`.
+- **`ENEEDAUTH`** — no identity reached npm at all: the OIDC token was not requested (missing
+  `id-token: write`) or `setup-node` produced no registry config.
 
 After any fix, re-run the same workflow run (the tag is the trigger, not the run) and verify in
 Step 8. Report the failing run URL to the user; a red release is not a merge problem.
