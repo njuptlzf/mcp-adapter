@@ -9,11 +9,10 @@ description: >
   cases AND runs `scripts/upstream-divergence.ts` for live cross-check against
   `git diff upstream/main --name-status`; falls back to the 12-category per-file
   default-resolution matrix (inlined in §4.2) for files not in the registry.
-  Applies ours/theirs/manual decisions per a 4-section decision tree. Triggers
-  the 5-step follow-up issue flow when Pi-coupling is re-introduced. Use when
-  user says "merge upstream", "sync fork", "upstream conflict",
-  "resolve upstream merge", or "/upstream-merge". An untagged upstream target is
-  gated on explicit user confirmation (§1.1).
+  Applies ours/theirs/manual decisions per a 4-section decision tree and gates an
+  untagged target on explicit user confirmation (§1.1). Triggers the 5-step
+  follow-up issue flow when Pi-coupling is re-introduced. Use when user says
+  "merge upstream", "sync fork", "upstream conflict", "resolve upstream merge", "/upstream-merge".
 ---
 
 # Upstream Merge (fork-maintainer)
