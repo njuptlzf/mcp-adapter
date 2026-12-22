@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+> Upstream (not yet released): sync to untagged `upstream/main` @ [`f7a63f3`](https://github.com/nicobailon/pi-mcp-adapter/commit/f7a63f3). Upstream shipped no release tag for these five follow-up commits, so the fork version stays `7.0.1-0.0.2` — bump it only on a real upstream tag.
+
+### Changed
+
+- **Upstream sync to `f7a63f3`** (#48, squash `50a9703`) — 5 commits (#962–#966) over 17 files, 21 conflicts resolved. Fork overlays kept: `test:vitest` CI split, `vitest.config.ts` matrix reporter/coverage gates/`tests/**` include, `config-watch` reload path, `gatewayActionList` with `reload`, and the `arguments` alias (schema, execute signature, and `params.args ?? params.arguments` validation) that MCP clients relying on the outer `arguments` field need.
+- **Browser/URL launching no longer goes through a shell helper** — `openUrl`/`openPath` dropped their `pi` and `signal` parameters and now `spawn` the launcher directly; the `open` dependency and `@types/open` are gone, taking 161 lines out of `package-lock.json`.
+
+### Fixed
+
+- Inherited from upstream: on Windows a server-supplied authorization/elicitation URL containing `&`, `|` or `^` can no longer be re-parsed by `cmd.exe` as commands (it goes through the URL handler directly); the MCP SDK's `console.warn` output is appended to `<agent dir>/mcp.log` instead of drawing over Pi's TUI; `/mcp` Save now names the file it writes and refuses project enable/disable overrides that exclusive config mode would never read; the "turned off Pi's built-in MCP" notice no longer reads like it needs action.
+
+### Notes — post-merge wiring review (§5.7)
+
+- **Wired fork surface: unaffected, all call sites adapted.** The signature change is the load-bearing check: `openUrl(url, browser?)` / `openPath(path)` lost their `pi`/`signal` parameters, and every fork caller moved over — `init.ts:198-207` (`state.openBrowser`), `commands.ts:438` (`authenticateServer`'s `openBrowser` parameter), `commands.ts:741`, `commands.ts:783`, `direct-tools.ts:101`, `proxy-modes.ts:293`, `proxy-modes.ts:432`, `proxy-modes.ts:700`, `ui-session.ts:134`, and `elicitation-handler.ts:452` (`options.openUrl`). `state.openBrowser` is a required field (`state.ts:100`), so no path can silently fall back to a no-op. Evidence: `tsc --noEmit` clean, and 380 tests pass when the affected files run without full-suite contention.
+- **Improved for free:** every fork path that opens a sign-in or elicitation URL inherits the Windows injection fix, because they all now ride the same `launch()`.
+- **Newly wireable surface — verdicts:** upstream's new `openAuthorizationUrl` injection hook is **wired** (consumed at `direct-tools.ts:101`, `proxy-modes.ts:293/432`); the new `disabledSaveNote` panel option is **wired** (`commands.ts:859/929`); the new `sdk-warnings.ts` route is **wired** (`index.ts:40/1710/1883`). No candidate is left "planned" or unassessed.
+
 ## [7.0.1-0.0.2] - 2026-11-23
 
 > Fork release on upstream [`v7.0.1`](https://github.com/nicobailon/pi-mcp-adapter/releases/tag/v7.0.1). Fixes #44 (orphaned adapter + child watchers on stdin EOF).
