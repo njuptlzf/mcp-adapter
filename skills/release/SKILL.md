@@ -182,19 +182,24 @@ git tag -n1 -l "v<version>"                 # verify annotated message
 git push origin "v<version>"                # pushes tag -> triggers release.yml
 ```
 
-This push is the publish action — it runs `npm publish --access public --tag latest`. npm is the only distribution channel: the package carries the prebuilt `mcp-server.mjs` in `files`, and `release.yml` has no GitHub Release step. Authentication is npm **trusted publishing (OIDC)**: the job holds `id-token: write` and no `NPM_TOKEN` secret exists, so nothing expires between releases. npm only accepts the OIDC exchange once the package lists this repo and this workflow **filename** under *Settings → Trusted publishing* (`njuptlzf/mcp-adapter` + `release.yml`); a renamed workflow file silently breaks publishing.
+This push is the publish action — it runs `npm publish --access public --tag latest`. npm is the only distribution channel: the package carries the prebuilt `mcp-server.mjs` in `files`, and `release.yml` has no GitHub Release step. The workflow is split into a `verify` job (resolve ref + dist-tag, `v*` tag must equal the `package.json` version, skip when the version is already on npm, `npm ci` → `typecheck` → `lint` → `npm test` → `npm pack --dry-run`, warn on a missing `CHANGELOG.md` section) and a `publish` job that re-checks out the approved ref and only runs when the version is new — same shape as the sibling `pi-hermes-memory.scoped` publish workflow. Authentication is npm **trusted publishing (OIDC)**: the job holds `id-token: write` and no `NPM_TOKEN` secret exists, so nothing expires between releases. npm only accepts the OIDC exchange once the package lists this repo and this workflow **filename** under *Settings → Trusted publishing* (`njuptlzf/mcp-adapter` + `release.yml` + environment `publish`); a renamed workflow file silently breaks publishing. The `publish` job declares `environment: publish` — GitHub auto-creates it on first use, same as the sibling repo — so the npm trusted-publisher row must name that environment too.
 
 If the tag is already pushed but publishing failed, do **not** re-push the tag — dispatch against it instead:
 
 ```bash
-gh workflow run Release --repo njuptlzf/mcp-adapter --ref main \
+gh workflow run release.yml --repo njuptlzf/mcp-adapter --ref main \
   -f ref=v<version> -f dist-tag=latest
 ```
+
+Add `-f dry-run=true` to rehearse the whole pipeline (every check, including
+`npm pack --dry-run`) without uploading anything. A dispatch for a version that
+is already on npm ends green with a "skipping the publish step" warning instead
+of failing, so a re-run never looks like a new failure.
 
 ### Step 8: Verify publication
 
 ```bash
-gh run list --repo njuptlzf/mcp-adapter --workflow=Release --limit 3
+gh run list --repo njuptlzf/mcp-adapter --workflow=release.yml --limit 3
 gh run view <run-id> --repo njuptlzf/mcp-adapter     # wait for success
 npm view @njuptlzf/mcp-adapter@<version> version     # confirm npm published
 curl -fsSI "https://unpkg.com/@njuptlzf/mcp-adapter@<version>/mcp-server.mjs" | head -1  # README bundle link now resolves
@@ -214,7 +219,7 @@ republished and needs a new fork counter).
   Check both sides — `npm view @njuptlzf/mcp-adapter dist-tags` (nothing published) and the
   package's *Settings → Trusted publishing* row — before changing anything. Never invent or ask
   for a raw token; fix the trusted-publisher entry, then
-  `gh workflow run Release --repo njuptlzf/mcp-adapter --ref main -f ref=v<version> -f dist-tag=latest`.
+  `gh workflow run release.yml --repo njuptlzf/mcp-adapter --ref main -f ref=v<version> -f dist-tag=latest`.
 - **`EOTP` / "one-time password required"** — the exchange fell back to a token path instead of
   OIDC; check that `id-token: write` is present and no `NODE_AUTH_TOKEN` env is set.
 - **`npm error code E409` / "cannot publish over previously published version"** — the version
