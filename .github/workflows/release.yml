@@ -13,8 +13,8 @@ name: Publish to npm
 #     renamed workflow silently breaks trusted publishing).
 #   * No `release` job: npm is the only distribution channel, the package
 #     carries the prebuilt mcp-server.mjs, so no GitHub Release is created.
-#   * No `environment:` on the publish job, so the npm trusted-publisher entry
-#     can be a single row with an empty environment.
+#   * The publish job uses `environment: publish`, same as the sibling. GitHub
+#     auto-creates it on first use; the npm trusted-publisher row must name it.
 #   * A prerelease version (this fork's `7.x.y-0.0.z` scheme) is allowed on the
 #     `latest` dist-tag: that is how fork builds reach installers. The sibling
 #     repo forbids it because its prereleases are previews; here it is the norm.
@@ -29,7 +29,7 @@ name: Publish to npm
 # Trusted publishing -> GitHub Actions:
 #   repository  njuptlzf/mcp-adapter
 #   workflow    release.yml        (this file's name - npm matches the filename)
-#   environment (leave empty; this workflow declares none)
+#   environment publish          (the publish job declares it, same as sibling)
 # Until that entry exists npm refuses the OIDC exchange with
 # `E404 The requested resource ... could not be found or you do not have
 # permission to access it.` - the package is never even considered.
@@ -180,8 +180,14 @@ jobs:
 
   publish:
     needs: verify
-    if: needs.verify.outputs.already-published != 'true' && needs.verify.outputs.dry-run != 'true'
+    # Dry-run still enters this job so the npm auth/tarball path is exercised;
+    # the individual steps below decide whether anything reaches the registry.
+    if: needs.verify.outputs.already-published != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The npm trusted publisher is scoped to this environment, same as the
+    # sibling repo. GitHub auto-creates it on first use; no protection rules.
+    environment: publish
     permissions:
       contents: read
       id-token: write # OIDC trusted publishing + provenance. No NPM_TOKEN.
@@ -200,7 +206,12 @@ jobs:
 
       - run: npm ci
 
+      - name: Publish (dry run)
+        if: needs.verify.outputs.dry-run == 'true'
+        run: npm publish --dry-run --access public --tag "${{ needs.verify.outputs.dist-tag }}"
+
       # prepack/prepublishOnly run the tsc + esbuild builds, so the tarball
       # carries dist/ and mcp-server.mjs without a separate build step here.
       - name: Publish to npm
+        if: needs.verify.outputs.dry-run != 'true'
         run: npm publish --access public --tag "${{ needs.verify.outputs.dist-tag }}"
