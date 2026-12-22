@@ -5,14 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [7.0.1-0.0.3] - 2026-12-22
 
-> Upstream (not yet released): sync to untagged `upstream/main` @ [`f7a63f3`](https://github.com/nicobailon/pi-mcp-adapter/commit/f7a63f3). Upstream shipped no release tag for these five follow-up commits, so the fork version stays `7.0.1-0.0.2` — bump it only on a real upstream tag.
+> Fork release on upstream `v7.0.1`, syncing untagged `upstream/main` @ [`f7a63f3`](https://github.com/nicobailon/pi-mcp-adapter/commit/f7a63f3). Upstream shipped no release tag for these five follow-up commits, so the version base stays `7.0.1` and only the fork counter moves.
 
 ### Changed
 
 - **Upstream sync to `f7a63f3`** (#48, squash `50a9703`) — 5 commits (#962–#966) over 17 files, 21 conflicts resolved. Fork overlays kept: `test:vitest` CI split, `vitest.config.ts` matrix reporter/coverage gates/`tests/**` include, `config-watch` reload path, `gatewayActionList` with `reload`, and the `arguments` alias (schema, execute signature, and `params.args ?? params.arguments` validation) that MCP clients relying on the outer `arguments` field need.
 - **Browser/URL launching no longer goes through a shell helper** — `openUrl`/`openPath` dropped their `pi` and `signal` parameters and now `spawn` the launcher directly; the `open` dependency and `@types/open` are gone, taking 161 lines out of `package-lock.json`.
+- **`/upstream-merge` now gates untagged upstream ranges on an explicit answer** (#50) — new §1.1 decides release-tag vs. untagged before any merge; when the target is untagged and upstream has released nothing since the fork's base, the skill states that the version base will not move and waits for the user's confirmation. The reasoning and the inspect commands live in `skills/upstream-merge/references/untagged-release-gate.md`, and §5.7 item 5 now defers to that gate instead of repeating the version rule.
 
 ### Fixed
 
