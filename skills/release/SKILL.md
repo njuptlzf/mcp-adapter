@@ -194,7 +194,32 @@ npm view @njuptlzf/mcp-adapter@<version> version     # confirm npm published
 curl -fsSI "https://github.com/njuptlzf/mcp-adapter/releases/download/v<version>/mcp-server.mjs" | head -1  # link in README now resolves
 ```
 
-If the release run fails, fix on a new branch + PR — do NOT delete and re-push a tag already published to npm (tags are immutable downstream). Report the failing run URL to the user.
+### Troubleshooting a failed `Publish to npm`
+
+Read the failure before touching anything: `gh run view <run-id> --repo njuptlzf/mcp-adapter --log-failed`
+then filter for `npm error`. The tag stays pushed either way — never delete and re-push it
+(tags are immutable downstream; if the publish half-succeeded, that version can never be
+republished and needs a new fork counter).
+
+- **`npm error code E404 ... PUT https://registry.npmjs.org/@njuptlzf%2fmcp-adapter - Not found`**
+  — npm answers 404, not 401/403, when the token may not publish that scope: expired granular
+  token (default lifetime ≤ 90 days), revoked token, or wrong scope permission. Confirm the
+  secret's age with `gh secret list --repo njuptlzf/mcp-adapter` (`NPM_TOKEN` carries an
+  `updatedAt`) and that the version is absent with
+  `npm view @njuptlzf/mcp-adapter dist-tags`. Fix is a new **granular** token with
+  *Read and write* on the `@njuptlzf` scope (no expiry, or longer than the release cadence),
+  stored as the `NPM_TOKEN` repo secret — the skill never handles the raw token.
+  Then re-run only the failed job: `gh run rerun <run-id> --repo njuptlzf/mcp-adapter --failed`.
+- **`npm error code E409` / "cannot publish over previously published version"** — the version
+  exists on npm. Do not kludge the same version; bump the fork counter `<N>` and repeat
+  Steps 3–7.
+- **`ENEEDAUTH`** — the workflow env lost `NODE_AUTH_TOKEN` (secret renamed or empty); the
+  publish step needs `secrets.NPM_TOKEN`.
+
+After any fix, re-run the same workflow run (the tag is the trigger, not the run) and verify in
+Step 8. Report the failing run URL to the user; a red release is not a merge problem.
+
+If the run fails and cannot be fixed promptly, fix on a new branch + PR — never push to `main`.
 
 ## Cross-references
 
