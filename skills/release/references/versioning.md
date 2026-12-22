@@ -38,9 +38,9 @@ v7.0.0-0.0.1: fork sync with upstream v7.0.0 (69 commits, codemode cutover #870,
 
 ## Tag / release mechanics
 
-- The release workflow (`.github/workflows/release.yml`) triggers on **any** `v*` tag push (including annotated tags).
-- It runs on `ubuntu-latest`, Node 20, and requires repo secret `NPM_TOKEN` (publish rights to `@njuptlzf` scope).
-- Steps: `npm ci` → `build:public` (tsc) → `build:mcp-server` (esbuild) → `npm publish --access public --tag latest` → GitHub Release with `mcp-server.mjs` asset + generated notes.
+- The release workflow (`.github/workflows/release.yml`) triggers on **any** `v*` tag push (including annotated tags) and on `workflow_dispatch` (republish an existing tag without re-pushing it).
+- It runs on `ubuntu-latest`, Node 24, and authenticates with npm **trusted publishing (OIDC, `id-token: write`)** — there is no `NPM_TOKEN` secret, so nothing expires. npm only accepts the exchange once the package lists this repo plus the workflow filename `release.yml` under *Settings → Trusted publishing*.
+- Steps: `npm ci` → `build:public` (tsc) → `build:mcp-server` (esbuild) → `npm publish --access public --tag latest`. npm is the only channel: no GitHub Release is created, and the prebuilt `mcp-server.mjs` travels inside the package (README downloads it from unpkg).
 - Upstream tags (`v7.0.0`, `v7.0.1`) live in the same repo because `git fetch upstream --tags` fetches them. Do not mistake them for fork releases — fork tags always carry the `-0.0.N` suffix.
 
 ## Version consistency (why it matters)
