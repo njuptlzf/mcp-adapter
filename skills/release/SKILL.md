@@ -3,22 +3,29 @@ name: release
 description: >
   Fork-maintainer workflow for publishing a release of njuptlzf/mcp-adapter after an
   upstream merge. Bumps the fork version to `<upstream-version>-0.0.N`, updates the
-  release docs it owns (CHANGELOG.md release section + README.md fork-version line
-  and prebuilt-bundle CDN URL), verifies version consistency
+  release docs it owns (CHANGELOG.md release section + README.md fork-version line,
+  install tarball URLs and prebuilt-bundle URL), verifies version consistency
   (package.json == CLI == tag), creates an annotated
   `v<version>` tag and pushes it to trigger `.github/workflows/release.yml`
-  (npm publish only — npm is the sole distribution channel). Invoked as the final
-  optional step of the `upstream-merge` skill, and directly when the user says
-  "release", "publish", "bump version", "tag a release", or "cut a release" for this
-  fork. Decides first whether a release is warranted — not every merge ships one.
+  (GitHub Release with the npm tarball + mcp-server.mjs assets — npm registry
+  publishing was dropped on 2026-12-24: the deployment environment cannot reach
+  registry.npmjs.org). Invoked as the final optional step of the `upstream-merge`
+  skill, and directly when the user says "release", "publish", "bump version",
+  "tag a release", or "cut a release" for this fork. Decides first whether a
+  release is warranted — not every merge ships one.
 ---
 
 # Release (fork release after upstream merge)
 
-Publishes `njuptlzf/mcp-adapter` to npm (no GitHub Release step). The release is triggered
-**only by pushing a `v*` tag** (`.github/workflows/release.yml`) — there is no manual
-publish step in this flow. This skill is the last, optional step of the
-`upstream-merge` workflow; it is also usable on its own.
+Publishes `njuptlzf/mcp-adapter` as a **GitHub Release** carrying two assets: the
+npm tarball (`njuptlzf-mcp-adapter-<version>.tgz`) and the self-contained
+`mcp-server.mjs` bundle. The release is triggered **only by pushing a `v*` tag**
+(`.github/workflows/release.yml`) — there is no manual publish step in this flow.
+npm is NOT a distribution channel for this fork (registry unreachable in the
+deployment environment; npm publishing dropped 2026-12-24 — see
+[references/versioning.md](references/versioning.md) for the history). This skill
+is the last, optional step of the `upstream-merge` workflow; it is also usable on
+its own.
 
 ## When to invoke
 
@@ -35,7 +42,7 @@ actually changed. Check `git log <last-fork-tag>..main --oneline` and release if
 - a bug fix users need (e.g. the `ext-apps` devDependency fix in `f39a7a0`).
 
 Skip the release if the merge is docs/meta-only with no runtime or packaging change.
-If unsure, ask the user — publishing is an external, hard-to-undo action.
+If unsure, ask the user — a release is user-facing.
 
 ## Version scheme
 
@@ -58,11 +65,11 @@ Release <version>:
 - [ ] Step 1: Decide release-worthy (log since last fork tag)
 - [ ] Step 2: Determine next version from upstream version + fork counter
 - [ ] Step 3: On a release feature branch, bump package.json version (and sync package-lock.json)
-- [ ] Step 4: Update docs — CHANGELOG.md fork release section + README version line + prebuilt-bundle download link
+- [ ] Step 4: Update docs — CHANGELOG.md fork release section + README version line + install/prebuilt download URLs
 - [ ] Step 5: Verify version consistency (package.json == CLI == intended tag)
 - [ ] Step 6: Commit + PR (HARD RULE: never commit to main directly), merge with --admin --squash
 - [ ] Step 7: Create annotated tag on main's merge commit, push tag to trigger release.yml
-- [ ] Step 8: Verify CI release run + npm package + unpkg bundle URL
+- [ ] Step 8: Verify CI release run + GitHub Release assets downloadable
 ```
 
 ### Step 1–2: Decide and version
@@ -94,23 +101,30 @@ The release skill owns these two docs — update both before tagging.
 
 **CHANGELOG.md**: add a `## [<version>] - YYYY-MM-DD` section at the top listing the fork changes since `LAST_FORK_TAG`. Follow the Keep a Changelog format already used in the file; link to the upstream version being synced. Group under `Added` / `Changed` / `Fixed`.
 
-**README.md** has **two** fork-owned version spots to update (both stale URLs are user-facing — a missed one installs an old build or 404s):
+**README.md** has **three** fork-owned version spot groups to update (a missed one installs an old build or 404s):
 
 1. The "What this fork changes" fork-version line:
 
 ```markdown
-- **Repackaged as `@njuptlzf/mcp-adapter`** — org-scoped npm package, currently `7.0.1-0.0.1` (tracks upstream `v7.0.1`).
+- **Repackaged as `@njuptlzf/mcp-adapter`** — currently `7.0.1-0.0.3` (tracks upstream `v7.0.1`), distributed as **GitHub Release assets** ...
 ```
 
-2. The `### Prebuilt bundle — no npm, run with node` section under Install (added in PR #42) hardcodes the download link and its comment:
+2. The two release-tarball install blocks under `## Install` (Pi + any other agent), each hardcoding a versioned download URL:
 
 ```bash
-# Current release (7.0.1-0.0.1)
-curl -fL -o /home/lib/mcp-server/mcp-server.mjs \
-  https://unpkg.com/@njuptlzf/mcp-adapter@7.0.1-0.0.1/mcp-server.mjs
+curl -fL -o njuptlzf-mcp-adapter-7.0.1-0.0.3.tgz \
+  https://github.com/njuptlzf/mcp-adapter/releases/download/v7.0.1-0.0.3/njuptlzf-mcp-adapter-7.0.1-0.0.3.tgz
 ```
 
-Refresh all three values in one pass, derived from the files you just bumped — never hardcode the new version by hand:
+3. The `### Prebuilt bundle — no npm, run with node` section under Install (added in PR #42) hardcodes the download link and its comment:
+
+```bash
+# Current release (7.0.1-0.0.3)
+curl -fL -o /home/lib/mcp-server/mcp-server.mjs \
+  https://github.com/njuptlzf/mcp-adapter/releases/download/v7.0.1-0.0.3/mcp-server.mjs
+```
+
+Refresh all values in one pass, derived from the files you just bumped — never hardcode the new version by hand:
 
 ```bash
 NEW="$(node -p "require('./package.json').version")"
@@ -121,7 +135,8 @@ const [v, up] = process.argv.slice(1);
 let s = fs.readFileSync("README.md", "utf8");
 s = s.replace(/(currently `)[^`]+(` \(tracks upstream `v)[^`]+(`\))/, `$1${v}$2${up}$3`);
 s = s.replace(/# Current release \([^)]*\)/, `# Current release (${v})`);
-s = s.replace(/unpkg\.com\/@njuptlzf\/mcp-adapter@[^/\s)]+\/mcp-server\.mjs/, `unpkg.com/@njuptlzf/mcp-adapter@${v}/mcp-server.mjs`);
+s = s.replace(/releases\/download\/v[^/\s)]+\/njuptlzf-mcp-adapter-[^/\s)]+\.tgz/g, `releases/download/v${v}/njuptlzf-mcp-adapter-${v}.tgz`);
+s = s.replace(/releases\/download\/v[^/\s)]+\/mcp-server\.mjs/g, `releases/download/v${v}/mcp-server.mjs`);
 fs.writeFileSync("README.md", s);
 ' "$NEW" "$UP"
 ```
@@ -129,14 +144,14 @@ fs.writeFileSync("README.md", s);
 Verify every spot now carries the new version:
 
 ```bash
-grep -nE 'currently `|Current release|unpkg\.com/@njuptlzf/mcp-adapter@' README.md
-# all three lines must show <version> (and v<upstream-version> on the fork line)
+grep -nE 'currently `|Current release|releases/download/v[0-9]' README.md
+# the fork line, both tarball URLs and the bundle URL must all show <version> (and v<upstream-version> on the fork line)
 grep -nE '[0-9]+\.[0-9]+\.[0-9]+(-0\.0\.[0-9]+)?' README.md | head -20
 ```
 
-The pinned unpkg URL will 404 until Step 7 publishes to npm — that is expected; the file only exists on the CDN once the version is on the registry. Do not flag it as a broken link during the PR.
+The pinned `releases/download/v<version>/...` URLs will 404 until Step 7's release job finishes — that is expected; the assets only exist once the GitHub Release is created. Do not flag them as broken links during the PR.
 
-Do not blindly touch upstream-owned sections (comparison tables, docs links, the npx/Pi install instructions) — only the two fork-owned spots above. If the merge left duplicate headings (e.g. repeated `## What's new in 7.0`), flag them to the user as a cleanup item rather than silently rewriting upstream framing.
+Do not blindly touch upstream-owned sections (comparison tables, docs links, npx examples for *other* MCP servers) — only the fork-owned spots above. If the merge left duplicate headings (e.g. repeated `## What's new in 7.0`), flag them to the user as a cleanup item rather than silently rewriting upstream framing.
 
 ### Step 5: Version consistency gate (mandatory)
 
@@ -182,60 +197,48 @@ git tag -n1 -l "v<version>"                 # verify annotated message
 git push origin "v<version>"                # pushes tag -> triggers release.yml
 ```
 
-This push is the publish action — it runs `npm publish --access public --tag latest`. npm is the only distribution channel: the package carries the prebuilt `mcp-server.mjs` in `files`, and `release.yml` has no GitHub Release step. The workflow is split into a `verify` job (resolve ref + dist-tag, `v*` tag must equal the `package.json` version, skip when the version is already on npm, `npm ci` → `typecheck` → `lint` → `npm test` → `npm pack --dry-run`, warn on a missing `CHANGELOG.md` section) and a `publish` job that re-checks out the approved ref and only runs when the version is new — same shape as the sibling `pi-hermes-memory.scoped` publish workflow. Authentication is npm **trusted publishing (OIDC)**: the job holds `id-token: write` and no `NPM_TOKEN` secret exists, so nothing expires between releases. npm only accepts the OIDC exchange once the package lists this repo and this workflow **filename** under *Settings → Trusted publishing* (`njuptlzf/mcp-adapter` + `release.yml` + environment `publish`); a renamed workflow file silently breaks publishing. The `publish` job declares `environment: publish` — GitHub auto-creates it on first use, same as the sibling repo — so the npm trusted-publisher row must name that environment too.
+This push is the publish action. `release.yml` verifies (`npm ci` → visualizer build → typecheck → lint → `npm test` → `npm pack --dry-run`, warns on a missing `CHANGELOG.md` section, and hard-fails when a `v*` tag does not match `package.json`) and then creates the GitHub Release with the tarball and `mcp-server.mjs` as assets. Authentication is the workflow's own `GITHUB_TOKEN` with `contents: write` — no secrets, no environments, nothing to expire between releases.
 
-If the tag is already pushed but publishing failed, do **not** re-push the tag — dispatch against it instead:
+If the tag is already pushed but the release failed, do **not** re-push the tag — dispatch against it instead:
 
 ```bash
-gh workflow run release.yml --repo njuptlzf/mcp-adapter --ref main \
-  -f ref=v<version> -f dist-tag=latest
+gh workflow run release.yml --repo njuptlzf/mcp-adapter --ref main -f ref=v<version>
 ```
 
 Add `-f dry-run=true` to rehearse the whole pipeline (every check, including
-`npm pack --dry-run`) without uploading anything. A dispatch for a version that
-is already on npm ends green with a "skipping the publish step" warning instead
-of failing, so a re-run never looks like a new failure.
+`npm pack --dry-run`) without creating anything. Re-runs are safe: if the release
+already exists, the workflow re-uploads its assets with `--clobber` instead of
+failing, so a retry after a partial upload just fixes the missing files.
 
 ### Step 8: Verify publication
 
 ```bash
 gh run list --repo njuptlzf/mcp-adapter --workflow=release.yml --limit 3
 gh run view <run-id> --repo njuptlzf/mcp-adapter     # wait for success
-npm view @njuptlzf/mcp-adapter@<version> version     # confirm npm published
-curl -fsSI "https://unpkg.com/@njuptlzf/mcp-adapter@<version>/mcp-server.mjs" | head -1  # README bundle link now resolves
+gh release view "v<version>" --repo njuptlzf/mcp-adapter   # assets: tarball + mcp-server.mjs
+curl -fsSI "https://github.com/njuptlzf/mcp-adapter/releases/download/v<version>/njuptlzf-mcp-adapter-<version>.tgz" | head -1
+curl -fsSI "https://github.com/njuptlzf/mcp-adapter/releases/download/v<version>/mcp-server.mjs" | head -1
 ```
 
-### Troubleshooting a failed `Publish to npm`
+The `curl -I` checks answer `302` (GitHub redirects release downloads to S3) — a 302 is success, a 404 means the asset is missing.
 
-Read the failure before touching anything: `gh run view <run-id> --repo njuptlzf/mcp-adapter --log-failed`
-then filter for `npm error`. The tag stays pushed either way — never delete and re-push it
-(tags are immutable downstream; if the publish half-succeeded, that version can never be
-republished and needs a new fork counter).
+## Troubleshooting a failed release run
 
-- **`npm error code E404 ... PUT https://registry.npmjs.org/@njuptlzf%2fmcp-adapter - Not found`**
-  — npm answers 404, not 401/403, whenever the publishing identity is not acceptable: the
-  trusted-publisher entry is missing or names a different repo/workflow/environment, or (on the
-  older path) a `NODE_AUTH_TOKEN`-style secret expired (granular tokens default to ≤ 90 days).
-  Check both sides — `npm view @njuptlzf/mcp-adapter dist-tags` (nothing published) and the
-  package's *Settings → Trusted publishing* row — before changing anything. Never invent or ask
-  for a raw token; fix the trusted-publisher entry, then
-  `gh workflow run release.yml --repo njuptlzf/mcp-adapter --ref main -f ref=v<version> -f dist-tag=latest`.
-- **`EOTP` / "one-time password required"** — the exchange fell back to a token path instead of
-  OIDC; check that `id-token: write` is present and no `NODE_AUTH_TOKEN` env is set.
-- **`npm error code E409` / "cannot publish over previously published version"** — the version
-  exists on npm. Do not kludge the same version; bump the fork counter `<N>` and repeat
-  Steps 3–7.
-- **`ENEEDAUTH`** — no identity reached npm at all: the OIDC token was not requested (missing
-  `id-token: write`) or `setup-node` produced no registry config.
+Read the failure before touching anything: `gh run view <run-id> --repo njuptlzf/mcp-adapter --log-failed`.
+The tag stays pushed either way — never delete and re-push it (tags are immutable once shared downstream).
 
-After any fix, re-run the same workflow run (the tag is the trigger, not the run) and verify in
-Step 8. Report the failing run URL to the user; a red release is not a merge problem.
+- **`verify` job failure** — a normal CI failure (typecheck, lint, tests, pack) or the tag/version mismatch error `Tag v<version> does not match package.json version <other>`. Fix on a new branch + PR (never push to `main`), then dispatch the existing tag again with the snippet in Step 7.
+- **`--verify-tag` / "tag not found" during release creation** — the tag is not on the remote yet (dispatch raced the push). Push it or wait, then re-dispatch.
+- **Asset upload failure (422/HTTP errors)** — re-run the workflow; the existing-release path re-uploads assets with `--clobber`, so a retry repairs missing or stale assets.
+- **The release exists but README URLs 404** — an asset name changed or the upload failed. Compare `gh release view` asset names with the README URLs (Step 4 patterns), fix the workflow or README on a branch + PR, re-dispatch.
+
+History of the abandoned npm channel (E404 / expired `NPM_TOKEN` / OIDC trusted-publishing attempts, 2026-11 → 2026-12-24): [references/versioning.md](references/versioning.md).
 
 If the run fails and cannot be fixed promptly, fix on a new branch + PR — never push to `main`.
 
 ## Cross-references
 
 - `skills/upstream-merge/SKILL.md` §5(f) version consistency, §5.5 PR flow, §2 proxy workaround.
-- `.github/workflows/release.yml` — the tag-triggered publish pipeline.
-- `references/versioning.md` — version scheme details and historical release table.
-- `README.md` — fork-owned version spots: "What this fork changes" line + `### Prebuilt bundle` download comment/URL (both refreshed in Step 4).
+- `.github/workflows/release.yml` — the tag-triggered GitHub Release pipeline.
+- `references/versioning.md` — version scheme details, historical release table, npm-channel history.
+- `README.md` — fork-owned version spots: "What this fork changes" line + both install tarball URLs + `### Prebuilt bundle` download comment/URL (all refreshed in Step 4).
