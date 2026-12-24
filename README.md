@@ -8,19 +8,19 @@ Use MCP servers without burning your context window: one ~200-token proxy tool i
 
 ## Quick install — tell your agent
 
-Paste either line into your AI coding agent and let it do the work. "Latest" resolves to the current published version at the time you ask — no version number to look up.
+Paste either line into your AI coding agent and let it do the work. "Newest" resolves to the latest GitHub release at the time you ask — no version number to look up.
+
+Releases ship two assets on [GitHub Releases](https://github.com/njuptlzf/mcp-adapter/releases): the npm tarball (installable without registry access) and a prebuilt, self-contained `mcp-server.mjs` you can run with plain `node` — see [Prebuilt bundle](#prebuilt-bundle--no-npm-run-with-node).
 
 **Install:**
-> Add `@njuptlzf/mcp-adapter` as an MCP server in my config, using `npx -y @njuptlzf/mcp-adapter` as the stdio command. Then confirm the `mcp` tool is available.
+> Download the newest release tarball from https://github.com/njuptlzf/mcp-adapter/releases (the `.tgz` asset), install it with `npm install -g <that .tgz file>`, then add the `mcp-server` command as an MCP server in my config and confirm the `mcp` tool is available.
 
 **Upgrade to the latest:**
-> Update the `@njuptlzf/mcp-adapter` MCP server to the latest published version and verify it still connects.
-
-No npm? Fetch the prebuilt `mcp-server.mjs` straight from the package on [unpkg](https://unpkg.com/@njuptlzf/mcp-adapter/mcp-server.mjs) and run it with `node` — see [Prebuilt bundle](#prebuilt-bundle--no-npm-run-with-node). Prefer to do it yourself? See [Install](#install) below.
+> Download the newest `.tgz` asset from https://github.com/njuptlzf/mcp-adapter/releases, reinstall it over the old one, and verify the MCP server still connects.
 
 ## What this fork changes
 
-- **Repackaged as `@njuptlzf/mcp-adapter`** — org-scoped npm package, currently `7.0.1-0.0.3` (tracks upstream `v7.0.1`).
+- **Repackaged as `@njuptlzf/mcp-adapter`** — currently `7.0.1-0.0.3` (tracks upstream `v7.0.1`), distributed as **GitHub Release assets** (npm tarball + prebuilt `mcp-server.mjs`); npm publishing was dropped on 2026-12-24 because the deployment environment cannot reach the npm registry.
 - **Config-watch self-heal for the stdio entry** (issue #34) — `mcp-server` fingerprints every config file it loaded and re-checks them on a timer; a manifest written *after* startup no longer leaves the process stuck with stale servers. On drift the adapter logs the truth and exits(0) so a supervising client respawns it with the fresh config; `mcp({ action: "reload" })` forces the same restart manually, and `MCP_CONFIG_WATCH=0` downgrades to warn-only. `mcp({})` status and tool-not-found results report the config paths and whether they changed since process start.
 - **Pure upstream core** — `index.ts`, `config.ts`, `agent-dir.ts`, etc. run as upstream code; the fork's host layer lives in `adapters/` (and `interfaces/`) so upstream merges stay surgical.
 - **Universal host** — `adapters/universal-host.ts` impersonates Pi's `ExtensionAPI`, so the same engine runs unchanged behind the `mcp-server` stdio layer for any MCP-compatible agent.
@@ -98,39 +98,46 @@ When you install or update the adapter, it turns Pi's built-in MCP off in Pi's s
 ### Pi (recommended)
 
 ```bash
-pi install npm:@njuptlzf/mcp-adapter
+curl -fL -o njuptlzf-mcp-adapter-7.0.1-0.0.3.tgz \
+  https://github.com/njuptlzf/mcp-adapter/releases/download/v7.0.1-0.0.3/njuptlzf-mcp-adapter-7.0.1-0.0.3.tgz
+npm install -g njuptlzf-mcp-adapter-7.0.1-0.0.3.tgz
 ```
 
-Restart Pi. Standard MCP files (`.mcp.json`, `~/.config/mcp/mcp.json`) are discovered automatically.
+Then register the adapter as an MCP server exactly like any other MCP-compatible agent below. Restart Pi. Standard MCP files (`.mcp.json`, `~/.config/mcp/mcp.json`) are discovered automatically.
 
 ### Any other MCP-compatible agent
 
-Add this to your agent's MCP config (Cursor, Claude Code, Codex, VS Code, etc.). `npx -y` fetches and runs the latest published version automatically — no global install needed:
+Install the release tarball once, then point your agent's MCP config (Cursor, Claude Code, Codex, VS Code, etc.) at the `mcp-server` command — no registry access needed at run time:
+
+```bash
+curl -fL -o njuptlzf-mcp-adapter-7.0.1-0.0.3.tgz \
+  https://github.com/njuptlzf/mcp-adapter/releases/download/v7.0.1-0.0.3/njuptlzf-mcp-adapter-7.0.1-0.0.3.tgz
+npm install -g njuptlzf-mcp-adapter-7.0.1-0.0.3.tgz
+```
 
 ```json
 {
   "mcpServers": {
     "mcp-adapter": {
-      "command": "npx",
-      "args": ["-y", "@njuptlzf/mcp-adapter", "mcp-server"]
+      "command": "mcp-server"
     }
   }
 }
 ```
 
-If you already installed the package globally, `"command": "mcp-server"` works too.
+On Windows where `mcp-server` (a `.cmd` shim) is not directly executable as a command, use `"command": "mcp-server.cmd"` or the absolute path to the shim in the global npm `bin` directory.
 
 ### Prebuilt bundle — no npm, run with node
 
-Don't want a package manager? The published package ships a self-contained `mcp-server.mjs` (Node and the MCP SDK are bundled in). Download it once from the registry CDN and run it directly with `node` — works in agents like Qoder that just exec a command:
+Don't want a package manager? Every release ships a self-contained `mcp-server.mjs` (the MCP SDK is bundled in). Download it once from the release and run it directly with `node` — works in agents like Qoder that just exec a command:
 
 ```bash
 # Current release (7.0.1-0.0.3)
 curl -fL -o /home/lib/mcp-server/mcp-server.mjs \
-  https://unpkg.com/@njuptlzf/mcp-adapter@7.0.1-0.0.3/mcp-server.mjs
+  https://github.com/njuptlzf/mcp-adapter/releases/download/v7.0.1-0.0.3/mcp-server.mjs
 ```
 
-For the newest build, drop the version pin: `https://unpkg.com/@njuptlzf/mcp-adapter/mcp-server.mjs` always serves the file from the latest npm publish.
+For the newest build, drop the version pin: `https://github.com/njuptlzf/mcp-adapter/releases/latest/download/mcp-server.mjs` always serves the file from the latest release.
 
 Then register **one** MCP server — the adapter — in your agent, pointing at that file:
 
